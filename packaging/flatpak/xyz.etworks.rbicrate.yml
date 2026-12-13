@@ -1,0 +1,39 @@
+# RBI Crate as a Flatpak, built from source with OpenJDK 21 (no other libraries: RBI Crate has none).
+# The packaging workflow builds it from the code next to it and attaches the .flatpak to each release.
+id: xyz.etworks.rbicrate
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.openjdk21
+command: rbicrate
+finish-args:
+  # Java draws its windows with X11 (XWayland on Wayland desktops)
+  - --share=ipc
+  - --socket=x11
+  # Java's file dialogs don't use the document portal, so crates and folders have to be reachable directly
+  - --filesystem=home
+  - --env=JAVA_HOME=/app/jre
+modules:
+  - name: openjdk
+    buildsystem: simple
+    build-commands:
+      - /usr/lib/sdk/openjdk21/install.sh
+
+  - name: rbicrate
+    buildsystem: simple
+    build-options:
+      env:
+        RBICRATE_VERSION: 1.0-dev
+        RBICRATE_DATE: '2026-12-13'
+    build-commands:
+      - packaging/flatpak/build.sh
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - build
+          - rbicrate-core/build
+          - rbicrate-app/build
+          - .gradle
+          - .flatpak-builder

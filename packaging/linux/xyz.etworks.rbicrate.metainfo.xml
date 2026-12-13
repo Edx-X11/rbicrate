@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>xyz.etworks.rbicrate</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>RBI Crate</name>
+  <summary>Open, verify and pack self-verifying .rbicrate archives</summary>
+  <developer id="xyz.etworks">
+    <name>Maddie/Matta (E_DX)</name>
+  </developer>
+  <description>
+    <p>An RBI crate is a ZIP archive whose manifest records the size and SHA-256 of every file inside it. RBI Crate
+      checks every one of them the moment a crate opens, and says plainly whether it is VERIFIED or TAMPERED.</p>
+    <ul>
+      <li>Viewer: browse and search the files, see each file's check, preview text, code, JSON, Markdown and images</li>
+      <li>Extraction that refuses tampered crates unless you say otherwise, and never writes outside the folder you pick</li>
+      <li>Packer: drag files and folders in, choose the kind, add a description and tags, and leave out .gitignore'd files, OS junk and build caches</li>
+      <li>Re-seal: change a crate's files or details and write a new revision with fresh hashes</li>
+      <li>Compare two crates, or a crate with a folder on disk</li>
+    </ul>
+    <p>Themed with E_DX Rose, with a Rose Dawn light mode.</p>
+  </description>
+  <launchable type="desktop-id">xyz.etworks.rbicrate.desktop</launchable>
+  <provides>
+    <mediatype>application/x-rbicrate</mediatype>
+    <binary>rbicrate</binary>
+  </provides>
+  <url type="homepage">https://edx-x11.github.io/rbicrate/</url>
+  <url type="vcs-browser">https://github.com/Edx-X11/rbicrate</url>
+  <url type="bugtracker">https://github.com/Edx-X11/rbicrate/issues</url>
+  <content_rating type="oars-1.1"/>
+  <categories>
+    <category>Utility</category>
+    <category>Archiving</category>
+  </categories>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

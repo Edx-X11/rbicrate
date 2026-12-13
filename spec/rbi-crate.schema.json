@@ -1,6 +1,6 @@
 {
-  "$schema": "https://json-schema.org",
-  "$id": "https://etworks.xyz",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://edx-x11.github.io/rbicrate/spec/rbi-crate.schema.json",
   "title": "RBI Crate Manifest",
   "description": "Manifest schema for .rbicrate v1.0 self-verifying archives",
   "type": "object",

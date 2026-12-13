@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=RBI Crate
+GenericName=Archive verifier
+Comment=Open, verify, pack and compare self-verifying .rbicrate archives
+Exec=rbicrate %F
+Icon=xyz.etworks.rbicrate
+Terminal=false
+Categories=Utility;Archiving;Compression;
+Keywords=crate;rbicrate;archive;zip;sha256;verify;checksum;rbi;
+MimeType=application/x-rbicrate;
+StartupWMClass=xyz-etworks-rbicrate-app-Main

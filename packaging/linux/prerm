@@ -1,0 +1,17 @@
+#!/bin/sh
+# RBI Crate .deb: before removing. Takes back what postinst registered; missing pieces are fine.
+set -e
+case "$1" in
+    remove|upgrade|deconfigure)
+        xdg-desktop-menu uninstall /opt/rbicrate/lib/rbicrate-rbicrate.desktop 2>/dev/null || true
+        xdg-icon-resource uninstall --context mimetypes --size 256 application-x-rbicrate 2>/dev/null || true
+        xdg-mime uninstall /opt/rbicrate/lib/x-rbicrate.xml 2>/dev/null || true
+        ;;
+    failed-upgrade)
+        ;;
+    *)
+        echo "prerm called with unknown argument \`$1'" >&2
+        exit 1
+        ;;
+esac
+exit 0

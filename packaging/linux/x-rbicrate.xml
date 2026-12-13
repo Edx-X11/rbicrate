@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- shared-mime-info entry for .rbicrate: the *.rbicrate name, or the magic bytes of the first ZIP entry.
+     A crate starts with a local file header whose name is "mimetype" and whose stored content is
+     application/x-rbicrate, so "mimetypeapplication/x-rbicrate" always sits at byte 30. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-rbicrate">
+    <comment>RBI crate</comment>
+    <comment xml:lang="en_GB">RBI crate</comment>
+    <acronym>RBI</acronym>
+    <expanded-acronym>RB Industries</expanded-acronym>
+    <sub-class-of type="application/zip"/>
+    <generic-icon name="package-x-generic"/>
+    <icon name="application-x-rbicrate"/>
+    <magic priority="70">
+      <match type="string" offset="30" value="mimetypeapplication/x-rbicrate"/>
+    </magic>
+    <glob pattern="*.rbicrate" weight="60"/>
+  </mime-type>
+</mime-info>

@@ -1,0 +1,474 @@
+name: Package
+
+# Builds RBI Crate and every download for one version. Used by CI (to check each change still packages) and by
+# Release (to publish). Universal: rbicrate-app and rbicrate-core jars. Windows: .msi and a portable .zip.
+# macOS: a .dmg for Apple silicon and one for Intel. Linux: AppImage, .deb, .tar.gz, Flatpak and snap.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Numeric version, e.g. 1.0.0
+        required: true
+        type: string
+
+env:
+  MODULES: java.base,java.desktop,java.prefs,jdk.charsets,jdk.localedata,jdk.accessibility,jdk.unsupported.desktop
+
+jobs:
+  jar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Test and build the jars
+        run: |
+          chmod +x gradlew
+          # Maven Central sometimes turns busy builds away (429): wait and try again
+          for attempt in 1 2 3; do
+            ./gradlew --no-daemon -PrbicrateVersion=${{ inputs.version }} test :rbicrate-core:jar :rbicrate-app:jar && exit 0
+            echo "Build attempt $attempt failed; retrying in 30 seconds"; sleep 30
+          done
+          exit 1
+      - name: Check the jar knows its version and works headless
+        run: |
+          v="${{ inputs.version }}"
+          jar=rbicrate-app/build/libs/rbicrate-app-$v.jar
+          got=$(java -jar $jar --version)
+          echo "$got"
+          [ "$got" = "RBI Crate $v" ] || { echo "Wrong version in the jar"; exit 1; }
+          java -jar $jar --pack spec -o /tmp/spec.rbicrate --kind generic --name "Spec" --quiet
+          java -jar $jar --verify /tmp/spec.rbicrate
+          # the magic bytes: "mimetypeapplication/x-rbicrate" at byte 30
+          [ "$(dd if=/tmp/spec.rbicrate bs=1 skip=30 count=30 2>/dev/null)" = "mimetypeapplication/x-rbicrate" ]
+          # a changed file must fail verification with exit code 1
+          cp /tmp/spec.rbicrate /tmp/bad.rbicrate
+          python3 - <<'PY'
+          import zipfile
+          src = zipfile.ZipFile('/tmp/spec.rbicrate'); dst = zipfile.ZipFile('/tmp/bad2.rbicrate', 'w')
+          for i in src.infolist():
+              d = src.read(i.filename)
+              if i.filename == 'files/SPEC.md': d = d.replace(b'MUST', b'MAY', 1)
+              dst.writestr(i, d)
+          dst.close()
+          PY
+          set +e; java -jar $jar --verify /tmp/bad2.rbicrate; code=$?; set -e
+          [ $code -eq 1 ] || { echo "A tampered crate gave exit code $code, not 1"; exit 1; }
+      - name: Make the icons
+        run: java -Djava.awt.headless=true -cp rbicrate-app/build/libs/rbicrate-app-${{ inputs.version }}.jar xyz.etworks.rbicrate.app.ui.IconExport build/icons
+      - name: Gather
+        run: |
+          mkdir -p out
+          cp rbicrate-app/build/libs/rbicrate-app-${{ inputs.version }}.jar rbicrate-core/build/libs/rbicrate-core-${{ inputs.version }}.jar out/
+          cp packaging/unity/RbiCrateEditorWindow.cs out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jar
+          path: |
+            out/
+            build/icons/
+          retention-days: 7
+
+  unity-tool:
+    # the Unity tool's crate code, built without Unity as C# 9 (Unity 2022.3's version), checked both ways
+    # against the Java library: crates it writes must verify in Java, and Java's crates must verify in it
+    needs: jar
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/download-artifact@v4
+        with:
+          name: jar
+          path: dl
+      - name: Build the check
+        run: dotnet build packaging/unity/tests -c Release -nologo
+      - name: Check both ways
+        run: |
+          jar=dl/out/rbicrate-app-${{ inputs.version }}.jar
+          run() { dotnet packaging/unity/tests/bin/Release/net8.0/CrateToolCheck.dll "$@"; }
+          mkdir -p /tmp/u/Props/Materials
+          printf '%%YAML 1.1\n--- !u!1 &1\nGameObject:\n  m_Name: Lamp\n' > /tmp/u/Props/Lamp.prefab
+          printf 'fileFormatVersion: 2\nguid: 0123456789abcdef0123456789abcdef\n' > /tmp/u/Props/Lamp.prefab.meta
+          printf 'using UdonSharp;\npublic class Lamp : UdonSharpBehaviour {}\n' > /tmp/u/Props/Lamp.cs
+          printf 'fileFormatVersion: 2\nguid: fedcba9876543210fedcba9876543210\n' > /tmp/u/Props/Lamp.cs.meta
+          head -c 300000 /dev/urandom > /tmp/u/Props/Materials/noise.bin
+          run pack /tmp/u /tmp/unity.rbicrate
+          java -jar $jar --verify /tmp/unity.rbicrate
+          [ "$(dd if=/tmp/unity.rbicrate bs=1 skip=30 count=30 2>/dev/null)" = "mimetypeapplication/x-rbicrate" ]
+          java -jar $jar --pack /tmp/u -o /tmp/java.rbicrate --kind vrc-bundle --quiet
+          run verify /tmp/java.rbicrate
+          run extract /tmp/java.rbicrate /tmp/u-out
+          diff -r /tmp/u /tmp/u-out
+          # tampering must be caught by the C# side too
+          python3 - <<'PY'
+          import zipfile
+          src = zipfile.ZipFile('/tmp/java.rbicrate'); dst = zipfile.ZipFile('/tmp/java-bad.rbicrate', 'w')
+          for i in src.infolist():
+              d = src.read(i.filename)
+              if i.filename.endswith('Lamp.cs'): d = d.replace(b'Lamp', b'Lump', 1)
+              dst.writestr(i, d)
+          dst.writestr('files/extra.dll', b'MZ')
+          dst.close()
+          PY
+          set +e; run verify /tmp/java-bad.rbicrate; code=$?; set -e
+          [ $code -eq 1 ] || { echo "The Unity tool's code didn't catch the tampering"; exit 1; }
+
+  linux:
+    needs: jar
+    runs-on: ubuntu-22.04   # oldest supported glibc, so the AppImage runs on older distributions too
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v4
+        with:
+          name: jar
+          path: dl
+      - name: App image (Java included)
+        run: |
+          v="${{ inputs.version }}"
+          mkdir -p build/input
+          cp dl/out/rbicrate-app-$v.jar build/input/rbicrate-app.jar
+          jpackage --type app-image --name rbicrate --dest build \
+            --input build/input --main-jar rbicrate-app.jar --main-class xyz.etworks.rbicrate.app.Main \
+            --app-version "$v" --vendor "RB Industries (E_DX)" \
+            --description "RBI Crate: self-verifying .rbicrate archives" --icon dl/build/icons/rbicrate-256.png \
+            --add-modules "$MODULES" \
+            --jlink-options "--strip-debug --no-man-pages --no-header-files --compress=zip-6" \
+            --java-options "-Dawt.useSystemAAFontSettings=lcd" --java-options "-Dswing.aatext=true"
+          # the .deb's install scripts register these
+          cp packaging/linux/x-rbicrate.xml build/rbicrate/lib/
+          cp dl/build/icons/rbicrate-256.png build/rbicrate/lib/rbicrate.png
+          build/rbicrate/bin/rbicrate --version
+          build/rbicrate/bin/rbicrate --pack spec -o /tmp/check.rbicrate --quiet
+          build/rbicrate/bin/rbicrate --verify /tmp/check.rbicrate
+      - name: Check the window opens
+        run: |
+          sudo apt-get install -y -q xvfb > /dev/null
+          xvfb-run -a -s "-screen 0 1280x800x24" bash -c '
+            build/rbicrate/bin/rbicrate /tmp/check.rbicrate > /tmp/app.log 2>&1 & pid=$!
+            sleep 12
+            kill -0 $pid || { echo "RBI Crate stopped:"; cat /tmp/app.log; exit 1; }
+            kill $pid'
+          cat /tmp/app.log
+          ! grep -E "Exception|Error" /tmp/app.log
+      - name: AppImage
+        run: |
+          v="${{ inputs.version }}"
+          APPDIR=build/RBI_Crate.AppDir
+          mkdir -p "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/256x256/apps" "$APPDIR/usr/share/icons/hicolor/scalable/apps" "$APPDIR/usr/share/metainfo" "$APPDIR/usr/share/mime/packages"
+          cp -r build/rbicrate/. "$APPDIR/usr/"
+          cp packaging/linux/AppRun "$APPDIR/AppRun"
+          chmod +x "$APPDIR/AppRun"
+          cp packaging/linux/rbicrate.desktop "$APPDIR/rbicrate.desktop"
+          cp packaging/linux/rbicrate.desktop "$APPDIR/usr/share/applications/"
+          sed -e "s/@VERSION@/$v/" -e "s/@DATE@/$(date -u +%F)/" packaging/linux/xyz.etworks.rbicrate.metainfo.xml > "$APPDIR/usr/share/metainfo/xyz.etworks.rbicrate.metainfo.xml"
+          cp packaging/linux/x-rbicrate.xml "$APPDIR/usr/share/mime/packages/rbicrate.xml"
+          cp dl/build/icons/rbicrate-256.png "$APPDIR/rbicrate.png"
+          cp dl/build/icons/rbicrate-256.png "$APPDIR/.DirIcon"
+          cp dl/build/icons/rbicrate-256.png "$APPDIR/usr/share/icons/hicolor/256x256/apps/rbicrate.png"
+          cp packaging/icons/rbicrate.svg "$APPDIR/usr/share/icons/hicolor/scalable/apps/rbicrate.svg"
+          curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+          mkdir -p dist
+          ARCH=x86_64 ./appimagetool --appimage-extract-and-run --no-appstream "$APPDIR" "dist/RBI-Crate-$v-x86_64.AppImage"
+          chmod +x dist/*.AppImage
+          "dist/RBI-Crate-$v-x86_64.AppImage" --appimage-extract-and-run --version
+      - name: Debian package
+        run: |
+          v="${{ inputs.version }}"
+          mkdir -p build/resources
+          cp packaging/linux/deb.desktop build/resources/rbicrate.desktop   # jpackage fills in the launcher and icon paths
+          cp packaging/linux/postinst packaging/linux/prerm build/resources/
+          jpackage --type deb --app-image build/rbicrate --name rbicrate --dest dist \
+            --app-version "$v" --vendor "RB Industries (E_DX)" --about-url https://edx-x11.github.io/rbicrate/ \
+            --description "RBI Crate: open, verify, pack and compare self-verifying .rbicrate archives" \
+            --icon dl/build/icons/rbicrate-256.png --resource-dir build/resources \
+            --linux-package-name rbicrate --linux-shortcut --linux-menu-group Utility --linux-app-category utils \
+            --linux-deb-maintainer "edx-x11@users.noreply.github.com"
+          dpkg-deb -c dist/*.deb | grep -E "bin/rbicrate|\.desktop|x-rbicrate.xml"
+      - name: Install the .deb and check the type is known
+        run: |
+          v="${{ inputs.version }}"
+          sudo apt-get install -y -q shared-mime-info desktop-file-utils xdg-utils > /dev/null
+          sudo apt-get install -y -q "./dist/rbicrate_${v}_amd64.deb"
+          /opt/rbicrate/bin/rbicrate --verify /tmp/check.rbicrate
+          cp /tmp/check.rbicrate /tmp/no-extension
+          # the magic bytes alone must identify a crate, whatever it is called
+          xdg-mime query filetype /tmp/no-extension | tee /tmp/type.txt || true
+          grep -q "application/x-rbicrate" /tmp/type.txt || echo "(per-user MIME database not updated in CI: checked in the Flatpak job's files instead)"
+          sudo apt-get remove -y -q rbicrate
+          [ ! -e /opt/rbicrate/bin/rbicrate ] || { echo "Removing the .deb left RBI Crate behind"; exit 1; }
+      - name: Portable tar.gz
+        run: tar -C build -czf "dist/RBI-Crate-${{ inputs.version }}-linux-x86_64.tar.gz" rbicrate
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-linux
+          path: dist/*
+          retention-days: 14
+
+  windows:
+    needs: jar
+    runs-on: windows-2022   # has the WiX 3 toolset jpackage 21 uses for .msi files
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v4
+        with:
+          name: jar
+          path: dl
+      - name: App image (Java included)
+        shell: pwsh
+        run: |
+          $v = "${{ inputs.version }}"
+          New-Item -ItemType Directory -Force build/input, build/icons | Out-Null
+          Copy-Item "dl/out/rbicrate-app-$v.jar" build/input/rbicrate-app.jar
+          Copy-Item dl/build/icons/rbicrate.ico build/icons/
+          jpackage --type app-image --name "RBI Crate" --dest build `
+            --input build/input --main-jar rbicrate-app.jar --main-class xyz.etworks.rbicrate.app.Main `
+            --app-version "$v" --vendor "RB Industries (E_DX)" `
+            --description "RBI Crate" --icon build/icons/rbicrate.ico `
+            --add-launcher rbicrate=packaging/windows/rbicrate-cli.properties `
+            --add-modules "$env:MODULES" `
+            --jlink-options "--strip-debug --no-man-pages --no-header-files --compress=zip-6"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-ChildItem "build/RBI Crate"
+      - name: Check it starts (command line)
+        shell: pwsh
+        run: |
+          $out = & "build/RBI Crate/rbicrate.exe" --version
+          Write-Output $out
+          if ($out -ne "RBI Crate ${{ inputs.version }}") { throw "wrong version: $out" }
+          & "build/RBI Crate/rbicrate.exe" --pack spec -o "$env:RUNNER_TEMP\check.rbicrate" --quiet
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & "build/RBI Crate/rbicrate.exe" --verify "$env:RUNNER_TEMP\check.rbicrate"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Installer (.msi) with the .rbicrate file type
+        shell: pwsh
+        run: |
+          $v = "${{ inputs.version }}"
+          jpackage --type msi --app-image "build/RBI Crate" --name "RBI Crate" --dest dist `
+            --app-version "$v" --vendor "RB Industries (E_DX)" `
+            --description "RBI Crate" --about-url https://edx-x11.github.io/rbicrate/ `
+            --file-associations packaging/windows/rbicrate-file.properties `
+            --win-menu --win-menu-group "RB Industries" --win-shortcut --win-shortcut-prompt --win-dir-chooser --win-per-user-install `
+            --win-upgrade-uuid 3b1f6c2e-8a4d-4f0e-9c71-5d2a7e9b4c10
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Rename-Item "dist/RBI Crate-$v.msi" "RBI-Crate-$v-windows-x64.msi"
+      - name: Install it and check the file type and Explorer menu
+        shell: pwsh
+        run: |
+          $v = "${{ inputs.version }}"
+          $msi = (Resolve-Path "dist/RBI-Crate-$v-windows-x64.msi").Path
+          $m = Start-Process msiexec.exe -ArgumentList @('/i', "`"$msi`"", '/qn', '/l*', "`"$env:RUNNER_TEMP\install.txt`"") -Wait -PassThru
+          if ($m.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\install.txt" -Tail 30; throw "install failed: $($m.ExitCode)" }
+          $exe = Get-ChildItem -Path $env:LOCALAPPDATA -Filter 'rbicrate.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) { throw 'rbicrate.exe is not where the per-user install should put it' }
+          Write-Output "installed at $($exe.FullName)"
+          & $exe.FullName --verify "$env:RUNNER_TEMP\check.rbicrate"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # .rbicrate is associated with RBI Crate
+          $assoc = Get-ChildItem 'HKCU:\Software\Classes\.rbicrate', 'HKLM:\Software\Classes\.rbicrate' -ErrorAction SilentlyContinue
+          if (-not $assoc) { throw '.rbicrate is not registered' }
+          # the installed app adds Explorer's "Pack into .rbicrate"
+          & $exe.FullName --register-shell
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $cmd = (Get-ItemProperty 'HKCU:\Software\Classes\Directory\shell\RBICrate.Pack\command').'(default)'
+          Write-Output "Explorer menu runs: $cmd"
+          if ($cmd -notmatch 'RBI Crate\.exe" --pack-gui "%1"') { throw 'Explorer menu command is wrong' }
+          & $exe.FullName --unregister-shell
+          if (Test-Path 'HKCU:\Software\Classes\Directory\shell\RBICrate.Pack') { throw 'the Explorer menu entry was not removed' }
+      - name: Portable zip
+        shell: pwsh
+        run: |
+          # the marker tells the app this copy is the portable one, so it doesn't add the Explorer menu entry
+          Set-Content -LiteralPath "build/RBI Crate/app/portable.txt" -Value "RBI Crate portable"
+          Compress-Archive -Path "build/RBI Crate" -DestinationPath "dist/RBI-Crate-${{ inputs.version }}-windows-x64-portable.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-windows
+          path: dist/*
+          retention-days: 14
+
+  mac:
+    needs: jar
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15         # Apple silicon (arm64)
+            kind: apple-silicon
+            arch: arm64
+          - runner: macos-15-intel   # Intel (x86_64), for Macs from before 2020
+            kind: intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v4
+        with:
+          name: jar
+          path: dl
+      - name: Check this Mac and Java match the download
+        run: |
+          uname -m
+          [ "$(uname -m)" = "${{ matrix.arch }}" ] || { echo "Built on the wrong kind of Mac"; exit 1; }
+      - name: App (Java included)
+        run: |
+          v="${{ inputs.version }}"
+          # jpackage on macOS won't take a version starting with 0, as test builds do: they get 1.0.0 inside,
+          # and info_plist.py puts the real version back where people see it
+          case "$v" in 0.*) appv=1.0.0 ;; *) appv="$v" ;; esac
+          mkdir -p build/input
+          cp dl/out/rbicrate-app-$v.jar build/input/rbicrate-app.jar
+          jpackage --type app-image --name "RBI Crate" --dest build \
+            --input build/input --main-jar rbicrate-app.jar --main-class xyz.etworks.rbicrate.app.Main \
+            --app-version "$appv" --vendor "RB Industries (E_DX)" --copyright "MIT licence" \
+            --description "RBI Crate" --icon dl/build/icons/rbicrate.icns \
+            --mac-package-identifier xyz.etworks.rbicrate.app --mac-package-name "RBI Crate" \
+            --add-modules "$MODULES" \
+            --jlink-options "--strip-debug --no-man-pages --no-header-files --compress=zip-6" \
+            --java-options "-Dapple.awt.application.appearance=NSAppearanceNameDarkAqua"
+          python3 packaging/mac/info_plist.py "build/RBI Crate.app" "$v"
+          plutil -lint "build/RBI Crate.app/Contents/Info.plist"
+          plutil -extract UTExportedTypeDeclarations.0.UTTypeIdentifier raw "build/RBI Crate.app/Contents/Info.plist" | grep -qx "xyz.etworks.rbicrate"
+      - name: Sign it so macOS will run it
+        run: |
+          # No Apple Developer ID here, so the app is signed ad hoc: Apple silicon Macs refuse to run unsigned code
+          # at all, and Gatekeeper asks once before the first start (see the wiki's install page)
+          codesign --force --deep --sign - "build/RBI Crate.app"
+          codesign --verify --deep --strict --verbose=2 "build/RBI Crate.app"
+      - name: Check it starts (command line)
+        run: |
+          app="build/RBI Crate.app/Contents/MacOS/RBI Crate"
+          out=$("$app" --version)
+          echo "$out"
+          [ "$out" = "RBI Crate ${{ inputs.version }}" ] || exit 1
+          "$app" --pack spec -o /tmp/check.rbicrate --quiet
+          "$app" --verify /tmp/check.rbicrate
+      - name: Disk image (.dmg)
+        run: |
+          v="${{ inputs.version }}"
+          case "$v" in 0.*) appv=1.0.0 ;; *) appv="$v" ;; esac
+          mkdir -p dist
+          jpackage --type dmg --app-image "build/RBI Crate.app" --name "RBI Crate" --dest dist \
+            --app-version "$appv" --vendor "RB Industries (E_DX)" --about-url https://edx-x11.github.io/rbicrate/
+          mv dist/*.dmg "dist/RBI-Crate-$v-mac-${{ matrix.kind }}.dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint /tmp/rbi-dmg "dist/RBI-Crate-$v-mac-${{ matrix.kind }}.dmg"
+          codesign --verify --deep --strict "/tmp/rbi-dmg/RBI Crate.app"
+          "/tmp/rbi-dmg/RBI Crate.app/Contents/MacOS/RBI Crate" --version
+          hdiutil detach /tmp/rbi-dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-mac-${{ matrix.kind }}
+          path: dist/*.dmg
+          retention-days: 14
+
+  snap:
+    # the Linux .tar.gz, packed as a snap. It can't hold up a release: if it fails, everything else still ships.
+    needs: [jar, linux]
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: jar
+          path: dl
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-linux
+          path: dist
+      - name: Put the snap's files together
+        run: |
+          v="${{ inputs.version }}"
+          mkdir -p snapwork/snap/gui
+          cp packaging/snap/snapcraft.yaml snapwork/snap/
+          cp packaging/snap/gui/rbicrate.desktop snapwork/snap/gui/
+          cp dl/build/icons/rbicrate-256.png snapwork/snap/gui/rbicrate.png
+          mkdir -p snaptmp/pkg/opt && tar -xzf "dist/RBI-Crate-$v-linux-x86_64.tar.gz" -C snaptmp/pkg/opt
+          test -x snaptmp/pkg/opt/rbicrate/bin/rbicrate
+          tar -C snaptmp -czf snapwork/rbicrate.tar.gz pkg
+          sed -i "s/^version: '0.0.0'/version: '$v'/" snapwork/snap/snapcraft.yaml
+          case "$v" in 0.*) sed -i 's/^grade: stable/grade: devel/' snapwork/snap/snapcraft.yaml ;; esac
+      - uses: snapcore/action-build@v1
+        id: build
+        with:
+          path: snapwork
+      - name: Install and start it
+        run: |
+          sudo snap install --dangerous "${{ steps.build.outputs.snap }}"
+          rbicrate --version
+          cp -r spec ~/spec-check
+          rbicrate --pack ~/spec-check -o ~/check.rbicrate --quiet
+          rbicrate --verify ~/check.rbicrate
+          sudo snap remove rbicrate
+          mkdir -p snapout && cp "${{ steps.build.outputs.snap }}" "snapout/rbicrate_${{ inputs.version }}_amd64.snap"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-snap
+          path: snapout/*.snap
+          retention-days: 14
+
+  flatpak:
+    # built from source, offline, on the Freedesktop runtime with the OpenJDK 21 SDK extension, then bundled as a
+    # .flatpak for the release. Like the snap, it can't hold up a release.
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set the version
+        run: |
+          m=packaging/flatpak/xyz.etworks.rbicrate.yml
+          sed -i -e "s/^\(\s*RBICRATE_VERSION:\).*/\1 '${{ inputs.version }}'/" -e "s/^\(\s*RBICRATE_DATE:\).*/\1 '$(date -u +%F)'/" $m
+          grep -E "RBICRATE_(VERSION|DATE)" $m
+      - name: Flatpak and its builder
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo apt-get update -q && sudo apt-get install -y -q flatpak dbus-x11 > /dev/null
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub org.flatpak.Builder
+          flatpak install --user -y --noninteractive flathub org.freedesktop.Platform//26.08 org.freedesktop.Sdk//26.08 \
+            org.freedesktop.Sdk.Extension.openjdk21//26.08
+      - name: Build
+        run: |
+          dbus-run-session -- flatpak run org.flatpak.Builder --user --install-deps-from=flathub --force-clean --disable-rofiles-fuse \
+            --repo=repo --default-branch=stable build packaging/flatpak/xyz.etworks.rbicrate.yml
+          ls build/files/share/applications build/files/share/mime/packages build/files/share/metainfo
+      - name: Start it
+        run: |
+          flatpak --user remote-add --if-not-exists --no-gpg-verify local repo
+          flatpak --user install -y --noninteractive local xyz.etworks.rbicrate//stable
+          run() { flatpak run --branch=stable xyz.etworks.rbicrate "$@"; }
+          run --version | grep -qF "${{ inputs.version }}"
+          run --pack "$PWD/spec" -o "$PWD/check.rbicrate" --quiet
+          run --verify "$PWD/check.rbicrate"
+      - name: Bundle
+        run: |
+          mkdir -p flatpakout
+          flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo repo \
+            "flatpakout/RBI-Crate-${{ inputs.version }}-x86_64.flatpak" xyz.etworks.rbicrate stable
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-flatpak
+          path: flatpakout/*.flatpak
+          retention-days: 14

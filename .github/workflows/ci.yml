@@ -1,0 +1,39 @@
+name: CI
+
+# Every push and pull request: run the tests, then build every download (Windows, both kinds of Mac, Linux,
+# Flatpak, snap) and check the Unity tool against the Java library, so a change that breaks packaging is caught
+# before it reaches a release.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - id: v
+        run: echo "version=0.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+
+  site:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the website's links and files
+        run: |
+          test -f index.html && test -f .nojekyll
+          # every local file the page refers to must exist
+          grep -oE '(href|src)="static/[^"#?]+' index.html | sed -E 's/^(href|src)="//' | sort -u | while read -r f; do
+            test -f "$f" || { echo "index.html refers to missing $f"; exit 1; }
+          done
+          node --check static/verifier.js
+          node --check static/site.js
+
+  package:
+    needs: version
+    uses: ./.github/workflows/package.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
