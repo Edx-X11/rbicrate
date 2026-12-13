@@ -1,0 +1,62 @@
+name: Pages
+
+# Deploys the website (index.html and static/ at the repository root) to GitHub Pages, with spec/ alongside so the
+# schema's $id, https://edx-x11.github.io/rbicrate/spec/rbi-crate.schema.json, resolves. Runs when the site or spec
+# changes on main, and after every release.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'index.html'
+      - 'static/**'
+      - 'spec/**'
+      - '.github/workflows/pages.yml'
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+
+      - name: Gather the site
+        run: |
+          mkdir -p _site
+          cp index.html .nojekyll _site/
+          cp -r static spec _site/
+          # every local file the page refers to must be there
+          grep -oE '(href|src|data-sample)="static/[^"#?]+' index.html | sed -E 's/^[a-z-]+="//' | sort -u | while read -r f; do
+            test -f "_site/$f" || { echo "index.html refers to missing $f"; exit 1; }
+          done
+          find _site -type f | sort
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
