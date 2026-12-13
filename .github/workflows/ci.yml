@@ -5,7 +5,7 @@ name: CI
 # before it reaches a release.
 on:
   push:
-    branches: [main]
+    branches: ['**']
   pull_request:
   workflow_dispatch:
 
