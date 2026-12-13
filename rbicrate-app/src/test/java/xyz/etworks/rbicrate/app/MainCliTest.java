@@ -160,6 +160,16 @@ class MainCliTest {
     }
 
     @Test
+    void explorerRegFileEscapesQuotesAndBackslashes() {
+        String reg = WindowsShell.regFile(Path.of("C:\\Apps\\RBI Crate\\RBI Crate.exe"));
+        assertTrue(reg.startsWith("Windows Registry Editor Version 5.00\r\n"), reg);
+        assertTrue(reg.contains("[HKEY_CURRENT_USER\\Software\\Classes\\Directory\\shell\\RBICrate.Pack]"), reg);
+        assertTrue(reg.contains("@=\"Pack into .rbicrate\""), reg);
+        assertTrue(reg.contains("\"Icon\"=\"\\\"C:\\\\Apps\\\\RBI Crate\\\\RBI Crate.exe\\\",0\""), reg);
+        assertTrue(reg.contains("@=\"\\\"C:\\\\Apps\\\\RBI Crate\\\\RBI Crate.exe\\\" --pack-gui \\\"%1\\\"\""), reg);
+    }
+
+    @Test
     void explorerCommandQuotesPaths() {
         assertEquals("\"C:\\Users\\Maddie\\AppData\\Local\\RBI Crate\\RBI Crate.exe\" --pack-gui \"%1\"",
                 WindowsShell.commandFor(Path.of("C:\\Users\\Maddie\\AppData\\Local\\RBI Crate\\RBI Crate.exe")));

@@ -56,11 +56,34 @@ public final class WindowsShell {
         return "\"" + exe + "\" --pack-gui \"%1\"";
     }
 
-    /** Adds or updates the entry for {@code exe}. */
+    /**
+     * Adds or updates the entry for {@code exe}. The values hold quotes, which Java can't pass to reg.exe as
+     * arguments intact, so they go through a .reg file and {@code reg import}.
+     */
     public static void register(Path exe) throws IOException {
-        run(List.of("reg", "add", KEY, "/ve", "/d", "Pack into .rbicrate", "/f"));
-        run(List.of("reg", "add", KEY, "/v", "Icon", "/d", "\"" + exe + "\",0", "/f"));
-        run(List.of("reg", "add", KEY + "\\command", "/ve", "/d", commandFor(exe), "/f"));
+        Path file = Files.createTempFile("rbicrate-explorer-", ".reg");
+        try {
+            // reg import reads UTF-16LE with a byte order mark, which keeps any non-English folder names intact
+            Files.writeString(file, "\uFEFF" + regFile(exe), StandardCharsets.UTF_16LE);
+            run(List.of("reg", "import", file.toString()));
+        } finally {
+            Files.deleteIfExists(file);
+        }
+    }
+
+    /** The .reg file that adds the entry. */
+    static String regFile(Path exe) {
+        String hive = "HKEY_CURRENT_USER" + KEY.substring("HKCU".length());
+        return "Windows Registry Editor Version 5.00\r\n\r\n"
+                + "[" + hive + "]\r\n"
+                + "@=" + regString("Pack into .rbicrate") + "\r\n"
+                + "\"Icon\"=" + regString("\"" + exe + "\",0") + "\r\n\r\n"
+                + "[" + hive + "\\command]\r\n"
+                + "@=" + regString(commandFor(exe)) + "\r\n";
+    }
+
+    private static String regString(String value) {
+        return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
     }
 
     public static void unregister() throws IOException {
