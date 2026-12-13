@@ -1,16 +1,16 @@
 name: Release
 
-# Pushing a tag like v1.0.0 builds every download for that version and publishes a GitHub release with them and
-# SHA256SUMS.txt. (Every push and pull request is also packaged by CI, without publishing.)
+# Publishing a release in the GitHub UI (Releases > Draft a new release, tag v1.2.3) builds every download for that
+# version from the tagged code and adds them to the release with SHA256SUMS.txt and a download table. (Every push and pull request is also packaged by CI, without publishing.)
 on:
-  push:
-    tags: ['v*']
+  release:
+    types: [published]
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event.release.tag_name }}
   cancel-in-progress: false
 
 jobs:
@@ -21,8 +21,9 @@ jobs:
     steps:
       - id: v
         run: |
-          v="${GITHUB_REF_NAME#v}"
-          echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "Tags must look like v1.2.3, not $GITHUB_REF_NAME"; exit 1; }
+          ref="${{ github.event.release.tag_name }}"
+          v="${ref#v}"
+          echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "Tags must look like v1.2.3, not $ref"; exit 1; }
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
   package:
@@ -74,4 +75,8 @@ jobs:
           [wiki](https://github.com/${GITHUB_REPOSITORY}/wiki/Installing) shows what to click.
 
           NOTES
-          gh release create "v$v" release/* --title "RBI Crate $v" --notes-file notes.md --generate-notes --latest
+          gh release upload "v$v" release/* --clobber --repo "$GITHUB_REPOSITORY"
+          # the download table first, then whatever was written in the release form
+          gh release view "v$v" --repo "$GITHUB_REPOSITORY" --json body -q .body > written.md
+          { cat notes.md; echo; cat written.md; } > combined.md
+          gh release edit "v$v" --repo "$GITHUB_REPOSITORY" --title "RBI Crate $v" --notes-file combined.md --latest
