@@ -9,11 +9,11 @@ Every file in a crate carries its SHA-256, checked the moment the crate opens. T
 <a href="https://github.com/Edx-X11/rbicrate/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Edx-X11/rbicrate?style=for-the-badge&labelColor=160c12&color=e7a3ad&label=download"></a>
 <a href="https://github.com/Edx-X11/rbicrate/actions/workflows/ci.yml"><img alt="Build" src="https://img.shields.io/github/actions/workflow/status/Edx-X11/rbicrate/ci.yml?branch=main&style=for-the-badge&labelColor=160c12&color=8fd6a5&label=build"></a>
 <a href="spec/SPEC.md"><img alt="Spec" src="https://img.shields.io/badge/spec-v1.0-b9a0f0?style=for-the-badge&labelColor=160c12"></a>
-<a href="https://edx-x11.github.io/rbicrate/"><img alt="Website" src="https://img.shields.io/badge/website-edx--x11.github.io-e7a3ad?style=for-the-badge&labelColor=160c12"></a>
+<a href="https://rbicrate.etworks.xyz/"><img alt="Website" src="https://img.shields.io/badge/website-rbicrate.etworks.xyz-e7a3ad?style=for-the-badge&labelColor=160c12"></a>
 <a href="https://github.com/Edx-X11/rbicrate/wiki"><img alt="Wiki" src="https://img.shields.io/badge/wiki-read%20me-f3c1c9?style=for-the-badge&labelColor=160c12"></a>
 </p>
 
-<p align="center"><b><a href="https://edx-x11.github.io/rbicrate/">edx-x11.github.io/rbicrate</a></b>: verify a crate right in your browser, nothing uploaded.</p>
+<p align="center"><b><a href="https://rbicrate.etworks.xyz/">rbicrate.etworks.xyz</a></b>: verify a crate right in your browser, nothing uploaded.</p>
 
 ![The RBI Crate viewer showing a verified crate](docs/screenshot-viewer.png)
 
@@ -36,9 +36,9 @@ The manifest's `kind` says what the crate holds:
 |---|---|---|
 | `generic` | anything | the files |
 | `quill-doc` | documents from [EDX Quill](https://quill.etworks.xyz/) | word and heading counts, **Open in EDX Quill** |
-| `project-archive` | code and project snapshots, as from [rbi](https://edx-x11.github.io/rbi/) | top-level folders, **Compare with folder** |
-| `mc-backup` | Minecraft servers run with [EDX Screen Terminal Plus](https://edx-x11.github.io/EDX-Screen-Terminal-Plus/) | Minecraft version, server software, manual or automatic, plugins |
-| `rice-pack` | [E_DX Rose](https://edx-x11.github.io/E_DX-Rose/) desktop and terminal themes | target system and desktop |
+| `project-archive` | code and project snapshots, as from [rbi](https://rbi.etworks.xyz/) | top-level folders, **Compare with folder** |
+| `mc-backup` | Minecraft servers run with [EDX Screen Terminal Plus](https://mc.etworks.xyz/) | Minecraft version, server software, manual or automatic, plugins |
+| `rice-pack` | [E_DX Rose](https://rose.etworks.xyz/) desktop and terminal themes | target system and desktop |
 | `vrc-bundle` | Unity and VRChat assets, as in [VideoRBI](https://videorbi.etworks.xyz/) | prefabs, scripts, materials, and any asset missing its `.meta` |
 
 Crates made before this format by `rbi crate` and EDX Quill (`application/vnd.rbi.crate`) still open and verify, read-only; re-sealing one upgrades it.

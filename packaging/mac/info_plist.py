@@ -31,7 +31,7 @@ info["UTExportedTypeDeclarations"] = [{
     "UTTypeDescription": "RBI crate",
     "UTTypeConformsTo": ["public.zip-archive", "public.data", "public.archive"],
     "UTTypeIconFile": icon,
-    "UTTypeReferenceURL": "https://edx-x11.github.io/rbicrate/",
+    "UTTypeReferenceURL": "https://rbicrate.etworks.xyz/",
     "UTTypeTagSpecification": {
         "public.filename-extension": ["rbicrate"],
         "public.mime-type": ["application/x-rbicrate"],
