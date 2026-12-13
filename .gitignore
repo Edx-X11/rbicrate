@@ -1,0 +1,22 @@
+cat << 'EOF' > .gitignore
+# Java & Gradle
+*.class
+*.jar
+*.war
+*.ear
+hs_err_pid*
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.iml
+
+# Temporary test crates
+*.rbicrate
+*.rbicrate.tmp
+EOF
