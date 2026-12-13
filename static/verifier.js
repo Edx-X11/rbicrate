@@ -337,6 +337,12 @@
     if (text !== undefined) e.textContent = text;
     return e;
   }
+  // "2026-12-11T15:29:17.676754600Z" -> "11 Dec 2026, 15:29 UTC"
+  function when(s) {
+    var d = new Date(s);
+    if (typeof s !== 'string' || isNaN(d)) return s;
+    return d.toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'UTC' }) + ' UTC';
+  }
   function human(b) {
     if (b === undefined || b === null) return '';
     if (b < 1024) return b + ' B';
@@ -371,7 +377,7 @@
       if (m.description) card.appendChild(el('p', null, m.description));
       var by = m.createdBy && m.createdBy.tool ? ' · by ' + m.createdBy.tool + (m.createdBy.version ? ' ' + m.createdBy.version : '') + (m.createdBy.author ? ' (' + m.createdBy.author + ')' : '') : '';
       var total = r.files.reduce(function (s, f) { return s + (f.expected ? f.size : 0); }, 0);
-      card.appendChild(el('p', 'facts', listedCount + ' file(s) · ' + human(total) + (m.created ? ' · created ' + m.created : '') + (m.modified ? ' · re-sealed ' + m.modified : '') + by));
+      card.appendChild(el('p', 'facts', listedCount + ' file(s) · ' + human(total) + (m.created ? ' · created ' + when(m.created) : '') + (m.modified ? ' · re-sealed ' + when(m.modified) : '') + by));
       if (m.tags && m.tags.length) card.appendChild(el('p', 'facts', '#' + m.tags.join('  #')));
       if (m.meta && typeof m.meta === 'object') {
         var keys = Object.keys(m.meta);
