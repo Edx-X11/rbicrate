@@ -132,7 +132,7 @@ Java 21 and nothing else: the Gradle wrapper fetches Gradle, and JUnit 5 is the 
 java -jar rbicrate-app/build/libs/rbicrate-app-0.0.0-dev.jar
 ```
 
-Every push and pull request runs the tests and builds every download (see [`.github/workflows/package.yml`](.github/workflows/package.yml)), including a check that the Unity tool's crates and the Java library's crates verify in each other. Pushing a tag such as `v1.0.0` publishes a release.
+Every push and pull request runs the tests and builds every download (see [`.github/workflows/package.yml`](.github/workflows/package.yml)), including a check that the Unity tool's crates and the Java library's crates verify in each other. Publishing a release with a tag such as `v1.0.0` (Releases → Draft a new release) builds the downloads from that tag and attaches them.
 
 ## Repository layout
 
