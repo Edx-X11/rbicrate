@@ -9,10 +9,13 @@
     <acronym>RBI</acronym>
     <expanded-acronym>RB Industries</expanded-acronym>
     <sub-class-of type="application/zip"/>
+    <!-- the type rbi and EDX Quill used before v1.0; their crates still open in RBI Crate -->
+    <alias type="application/vnd.rbi.crate"/>
     <generic-icon name="package-x-generic"/>
     <icon name="application-x-rbicrate"/>
     <magic priority="70">
       <match type="string" offset="30" value="mimetypeapplication/x-rbicrate"/>
+      <match type="string" offset="30" value="mimetypeapplication/vnd.rbi.crate"/>
     </magic>
     <glob pattern="*.rbicrate" weight="60"/>
   </mime-type>

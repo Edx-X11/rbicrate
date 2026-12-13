@@ -132,6 +132,21 @@ class TamperDetectionTest {
     }
 
     @Test
+    void verifiedOnlyExtractsJustTheFilesThatPass() throws IOException {
+        Path crate = TestCrates.sampleCrate(tmp);
+        Path bad = TestCrates.rewrite(crate, tmp.resolve("v.rbicrate"), (name, data) -> {
+            if (name.equals("files/README.md")) data[0] = 'X';
+            return data;
+        }, Map.of());
+        try (CrateReader r = CrateReader.open(bad)) {
+            CrateReader.ExtractResult x = r.extract(tmp.resolve("vo"), null, new CrateReader.ExtractOptions(false, false, true));
+            assertEquals(3, x.written().size());
+            assertEquals(Map.of("files/README.md", "HASH_MISMATCH"), x.refused());
+            assertFalse(Files.exists(tmp.resolve("vo/README.md")));
+        }
+    }
+
+    @Test
     void anUntouchedRewriteStillVerifies() throws IOException {
         // guards the other tests: the rewrite helper on its own must not break a crate
         Path crate = TestCrates.sampleCrate(tmp);

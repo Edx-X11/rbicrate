@@ -141,6 +141,8 @@ Writers creating or re-sealing a `.rbicrate` **MUST** write to a temporary file 
 ## 7. Compatibility with earlier rbi crates
 Before this specification, `rbi crate` (rbi 2.2 and later) and EDX Quill wrote crates with the media type
 `application/vnd.rbi.crate` and a manifest of the form `{"format": "rbi-crate", "formatVersion": 2, "label", "packedBy",
-"packedAt", "files": [{"path", "sha256", "bytes", …}]}`, where `path` is relative to `files/`. Readers **MAY** open such
+"packedAt", "files": [{"path", "sha256", "bytes", …}]}`, where `path` is relative to `files/`. rbi 2.1 and earlier wrote
+the same manifest without the `mimetype` entry, and sometimes without `bytes`; readers that accept those take each size
+from the ZIP entry. Readers **MAY** open such
 crates read-only, applying the same hash, completeness and path checks, and **SHOULD** say that the crate uses the earlier
 format. Writers **MUST NOT** produce it: re-sealing an earlier crate writes a v1.0 crate.

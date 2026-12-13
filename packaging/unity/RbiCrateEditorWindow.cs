@@ -551,7 +551,9 @@ namespace RBI
         public static Report Verify(string path)
         {
             var r = new Report();
-            CheckHeader(path, r);
+            // header problems wait until we know whether this is an unsigned crate from rbi 2.1, which has no header
+            var header = new List<string>();
+            CheckHeader(path, r, header);
             using (var fs = File.OpenRead(path))
             using (var zip = new ZipArchive(fs, ZipArchiveMode.Read, false, new UTF8Encoding(false)))
             {
@@ -562,21 +564,28 @@ namespace RBI
                     if (byName.ContainsKey(e.FullName)) r.Errors.Add("Entry name appears twice: " + e.FullName);
                     else byName[e.FullName] = e;
                 }
-                if (zip.Entries.Count == 0 || zip.Entries[0].FullName != "mimetype") r.Errors.Add("mimetype is not the first entry");
+                if ((zip.Entries.Count == 0 || zip.Entries[0].FullName != "mimetype") && header.Count == 0) header.Add("mimetype is not the first entry");
+                bool unsigned = !byName.ContainsKey("mimetype");
 
                 ZipArchiveEntry me;
-                if (!byName.TryGetValue("rbi-crate.json", out me)) { r.Errors.Add("No rbi-crate.json"); return r; }
+                if (!byName.TryGetValue("rbi-crate.json", out me)) { r.Errors.InsertRange(0, header); r.Errors.Add("No rbi-crate.json"); return r; }
                 byte[] raw;
                 using (var s = me.Open()) raw = ReadAll(s, 32 << 20);
-                if (raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF) { r.Errors.Add("rbi-crate.json starts with a byte order mark"); return r; }
+                if (raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF) { r.Errors.InsertRange(0, header); r.Errors.Add("rbi-crate.json starts with a byte order mark"); return r; }
                 object root;
                 try { root = MiniJson.Parse(new UTF8Encoding(false, true).GetString(raw)); }
-                catch (Exception ex) { r.Errors.Add("rbi-crate.json is not valid JSON: " + ex.Message); return r; }
+                catch (Exception ex) { r.Errors.InsertRange(0, header); r.Errors.Add("rbi-crate.json is not valid JSON: " + ex.Message); return r; }
                 var m = root as Dictionary<string, object>;
-                if (m == null) { r.Errors.Add("rbi-crate.json is not an object"); return r; }
+                if (m == null) { r.Errors.InsertRange(0, header); r.Errors.Add("rbi-crate.json is not an object"); return r; }
+                if (!r.Legacy && unsigned && "rbi-crate".Equals(m.ContainsKey("format") ? m["format"] : null))
+                {
+                    r.Legacy = true;   // rbi 2.1 and earlier made crates without a mimetype entry
+                    header.Clear();
+                }
+                r.Errors.InsertRange(0, header);
 
                 var listed = new Dictionary<string, KeyValuePair<long, string>>(StringComparer.Ordinal);
-                if (r.Legacy) ReadLegacy(m, r, listed); else ReadManifest(m, r, listed);
+                if (r.Legacy) ReadLegacy(m, r, listed, byName); else ReadManifest(m, r, listed);
                 if (r.Manifest == null) return r;
 
                 long declared = listed.Values.Sum(v => v.Key);
@@ -629,25 +638,25 @@ namespace RBI
             return r;
         }
 
-        static void CheckHeader(string path, Report r)
+        static void CheckHeader(string path, Report r, List<string> errors)
         {
             var head = new byte[64];
             int n;
             using (var fs = File.OpenRead(path)) n = fs.Read(head, 0, head.Length);
-            if (n < 30 || head[0] != 'P' || head[1] != 'K' || head[2] != 3 || head[3] != 4) { r.Errors.Add("The file does not start with a ZIP local file header"); return; }
+            if (n < 30 || head[0] != 'P' || head[1] != 'K' || head[2] != 3 || head[3] != 4) { errors.Add("The file does not start with a ZIP local file header"); return; }
             int method = head[8] | (head[9] << 8);
             int nameLen = head[26] | (head[27] << 8);
             int extraLen = head[28] | (head[29] << 8);
             string name = n >= 30 + nameLen ? Encoding.ASCII.GetString(head, 30, nameLen) : "";
-            if (name != "mimetype") { r.Errors.Add("The first entry is \"" + name + "\", not mimetype"); return; }
-            if (method != 0) r.Errors.Add("mimetype is compressed (must be STORED)");
-            if (extraLen != 0) r.Errors.Add("mimetype header has extra field bytes");
+            if (name != "mimetype") { errors.Add("The first entry is \"" + name + "\", not mimetype"); return; }
+            if (method != 0) errors.Add("mimetype is compressed (must be STORED)");
+            if (extraLen != 0) errors.Add("mimetype header has extra field bytes");
             int start = 30 + nameLen + extraLen;
             string legacy = start + LegacyMediaType.Length <= n ? Encoding.ASCII.GetString(head, start, LegacyMediaType.Length) : "";
             if (method == 0 && extraLen == 0 && legacy == LegacyMediaType) { r.Legacy = true; return; }
             string content = start + MediaType.Length <= n ? Encoding.ASCII.GetString(head, start, MediaType.Length) : "";
             long size = head[22] | (head[23] << 8) | (head[24] << 16) | ((long)head[25] << 24);
-            if (content != MediaType || size != MediaType.Length) r.Errors.Add("mimetype does not say " + MediaType);
+            if (content != MediaType || size != MediaType.Length) errors.Add("mimetype does not say " + MediaType);
         }
 
         static readonly string[] TopLevel = { "specVersion", "kind", "id", "name", "description", "created", "modified", "createdBy", "tags", "meta", "entries" };
@@ -691,7 +700,9 @@ namespace RBI
 
         static readonly string[] RbiKinds = { "generic", "quill-doc", "project-archive", "mc-backup", "rice-pack", "vrc-bundle" };
 
-        static void ReadLegacy(Dictionary<string, object> m, Report r, Dictionary<string, KeyValuePair<long, string>> listed)
+        // rbi's earlier format 2, and the unsigned crates of rbi 2.1 (which can leave sizes out: the ZIP's size is used)
+        static void ReadLegacy(Dictionary<string, object> m, Report r, Dictionary<string, KeyValuePair<long, string>> listed,
+                               Dictionary<string, ZipArchiveEntry> byName)
         {
             if (!"rbi-crate".Equals(m.ContainsKey("format") ? m["format"] : null)) { r.Errors.Add("Not an rbi crate manifest"); return; }
             var files = m.ContainsKey("files") ? m["files"] as List<object> : null;
@@ -702,10 +713,12 @@ namespace RBI
                     var f = o as Dictionary<string, object>;
                     string p = f != null && f.ContainsKey("path") ? f["path"] as string : null;
                     string sha = f != null && f.ContainsKey("sha256") ? f["sha256"] as string : null;
-                    if (p == null || sha == null || !(f.ContainsKey("bytes") && f["bytes"] is long)) { r.Errors.Add("A legacy files[] item is incomplete"); continue; }
-                    var cp = "files/" + p.Replace('\\', '/');
-                    if (PathProblem(cp) != null) { r.Errors.Add("Unsafe path " + p); continue; }
-                    listed[cp] = new KeyValuePair<long, string>((long)f["bytes"], sha.ToLowerInvariant());
+                    if (p == null || sha == null) { r.Errors.Add("A legacy files[] item is incomplete"); continue; }
+                    var cp = "files/" + p;
+                    if (PathProblem(cp) != null) { if (!byName.ContainsKey(cp)) r.Errors.Add("Unsafe path in manifest: " + p); continue; }
+                    ZipArchiveEntry ze;
+                    long size = f.ContainsKey("bytes") && f["bytes"] is long ? (long)f["bytes"] : (byName.TryGetValue(cp, out ze) ? ze.Length : 0);
+                    listed[cp] = new KeyValuePair<long, string>(size, sha.ToLowerInvariant());
                 }
             }
             r.Manifest = m;

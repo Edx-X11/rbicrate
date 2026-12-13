@@ -181,9 +181,15 @@ public final class CrateReader implements Closeable {
      *
      * @param allowTampered extract even though verification failed (files whose hash doesn't match are written too)
      * @param overwrite     replace files that already exist in the target folder
+     * @param verifiedOnly  when verification failed, still extract the files that passed (each re-checked as it is
+     *                      written) instead of refusing the whole crate; the rest are listed as refused
      */
-    public record ExtractOptions(boolean allowTampered, boolean overwrite) {
-        public static final ExtractOptions SAFE = new ExtractOptions(false, false);
+    public record ExtractOptions(boolean allowTampered, boolean overwrite, boolean verifiedOnly) {
+        public static final ExtractOptions SAFE = new ExtractOptions(false, false, false);
+
+        public ExtractOptions(boolean allowTampered, boolean overwrite) {
+            this(allowTampered, overwrite, false);
+        }
     }
 
     /** What extraction did. {@code refused} maps a crate path to the reason it wasn't written. */
@@ -208,7 +214,7 @@ public final class CrateReader implements Closeable {
     public ExtractResult extract(Path target, Collection<String> selection, ExtractOptions options) throws IOException {
         CrateManifest m = manifest();
         if (m == null) throw new TamperedCrateException("The crate has no valid manifest, so nothing can be extracted safely.");
-        if (!report.isVerified() && !options.allowTampered()) {
+        if (!report.isVerified() && !options.allowTampered() && !options.verifiedOnly()) {
             throw new TamperedCrateException("The crate failed verification (" + report.errors().size()
                     + " problem(s)); extraction stopped. Extract anyway only if you trust where it came from.");
         }
@@ -308,8 +314,10 @@ public final class CrateReader implements Closeable {
         List<Issue> issues = new ArrayList<>();
         Map<String, EntryResult> results = new LinkedHashMap<>();
 
-        // 1. header, read straight from the file's first bytes
-        boolean legacy = checkHeader(crate, issues);
+        // 1. header, read straight from the file's first bytes (kept apart until we know whether this is an
+        //    unsigned crate from rbi 2.1 and earlier, which never had a mimetype entry)
+        List<Issue> header = new ArrayList<>();
+        boolean legacy = checkHeader(crate, header);
 
         // all entry names: duplicates, unsafe names, unexpected root entries, limits
         List<ZipEntry> all = new ArrayList<>();
@@ -320,6 +328,7 @@ public final class CrateReader implements Closeable {
             ZipEntry z = en.nextElement();
             all.add(z);
             if (all.size() > limits.maxEntries()) {
+                issues.addAll(0, header);
                 issues.add(new Issue(Code.LIMIT_EXCEEDED, null, "more than " + limits.maxEntries() + " entries"));
                 return new VerificationReport(crate, null, legacy, issues, results);
             }
@@ -329,10 +338,11 @@ public final class CrateReader implements Closeable {
             }
         }
         if (all.isEmpty() || !all.get(0).getName().equals(MIMETYPE_NAME)) {
-            if (issues.stream().noneMatch(i -> i.code().name().startsWith("HEADER"))) {
-                issues.add(new Issue(Code.HEADER_NOT_FIRST, null, "the central directory does not list mimetype first"));
+            if (header.isEmpty()) {
+                header.add(new Issue(Code.HEADER_NOT_FIRST, null, "the central directory does not list mimetype first"));
             }
         }
+        boolean unsigned = zip.getEntry(MIMETYPE_NAME) == null;
 
         // 2. manifest
         CrateManifest manifest = null;
@@ -359,9 +369,21 @@ public final class CrateReader implements Closeable {
                     issues.add(new Issue(Code.MANIFEST_INVALID, CrateManifest.FILE_NAME, "not valid UTF-8"));
                 }
                 if (text != null) {
+                    if (!legacy && unsigned && LegacyCrates.looksLegacy(text)) {
+                        legacy = true;   // an unsigned crate from rbi 2.1 or earlier: no header to check
+                        header.clear();
+                    }
                     if (legacy) {
                         try {
-                            manifest = LegacyCrates.convert(text);
+                            List<String> skipped = new ArrayList<>();
+                            manifest = LegacyCrates.convert(text, path -> {
+                                ZipEntry ze = zip.getEntry(path);
+                                return ze == null || ze.isDirectory() ? -1L : ze.getSize();
+                            }, skipped);
+                            for (String sp : skipped) {
+                                if (zip.getEntry(sp) != null) continue; // the name check below reports it
+                                issues.add(new Issue(Code.UNSAFE_PATH, sp, "listed in the manifest with an unsafe path; it will never be extracted"));
+                            }
                         } catch (IllegalArgumentException e) {
                             issues.add(new Issue(Code.MANIFEST_INVALID, CrateManifest.FILE_NAME, e.getMessage()));
                         }
@@ -375,6 +397,8 @@ public final class CrateReader implements Closeable {
                 }
             }
         }
+
+        issues.addAll(0, header);
 
         // names inside the archive that are unsafe or out of place
         Set<String> listed = new LinkedHashSet<>();

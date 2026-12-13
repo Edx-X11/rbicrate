@@ -187,15 +187,18 @@
     return listed;
   }
 
-  function legacyToListed(m, errors) {
+  // rbi's earlier format 2 (and the unsigned crates of rbi 2.1, which can leave sizes out: the ZIP's size is used)
+  function legacyToListed(m, errors, byName) {
     if (!m || m.format !== 'rbi-crate') { errors.push(['Not an rbi crate manifest']); return null; }
     var listed = new Map();
     (Array.isArray(m.files) ? m.files : []).forEach(function (f) {
-      if (!f || typeof f.path !== 'string' || typeof f.sha256 !== 'string' || !Number.isInteger(f.bytes)) { errors.push(['A legacy files[] item is incomplete']); return; }
+      if (!f || typeof f.path !== 'string' || typeof f.sha256 !== 'string') { errors.push(['A legacy files[] item is incomplete']); return; }
       var p = 'files/' + f.path;
       var why = pathProblem(p);
-      if (why) { errors.push(['Unsafe path in manifest', p, why]); return; }
-      listed.set(p, { path: p, size: f.bytes, sha256: f.sha256.toLowerCase() });
+      if (why) { if (!byName.has(p)) errors.push(['Unsafe path in manifest (never extracted)', p, why]); return; }
+      var z = byName.get(p);
+      var size = Number.isInteger(f.bytes) ? f.bytes : (z ? z.usize : 0);
+      listed.set(p, { path: p, size: size, sha256: f.sha256.toLowerCase() });
     });
     return listed;
   }
@@ -204,6 +207,7 @@
 
   async function verify(file, progress) {
     var report = { file: file.name, errors: [], warnings: [], files: [], manifest: null, legacy: false };
+    var headerErrors = report.errors; // header problems collect here first: an unsigned old rbi crate has no header
     var head = new Uint8Array(await file.slice(0, 128).arrayBuffer());
     var hv = new DataView(head.buffer);
     var latin = function (a, b) { return String.fromCharCode.apply(null, head.subarray(a, b)); };
@@ -222,6 +226,7 @@
       }
     }
 
+    report.errors = [];
     var buf = await file.arrayBuffer();
     var entries = readCentral(buf);
     var byName = new Map();
@@ -230,8 +235,9 @@
       else byName.set(e.name, e);
     });
     if (!entries.length || entries[0].name !== 'mimetype') {
-      if (!report.errors.some(function (x) { return /mimetype/.test(x[0]); })) report.errors.push(['mimetype is not the first entry in the central directory']);
+      if (!headerErrors.length) headerErrors.push(['mimetype is not the first entry in the central directory']);
     }
+    var unsigned = !byName.has('mimetype');
 
     var me = byName.get('rbi-crate.json');
     var listed = null;
@@ -245,7 +251,11 @@
         var parsed;
         try { parsed = JSON.parse(utf8.decode(mf.bytes)); } catch (err) { report.errors.push(['rbi-crate.json is not valid UTF-8 JSON', null, err.message]); }
         if (parsed !== undefined) {
-          listed = report.legacy ? legacyToListed(parsed, report.errors) : validate(parsed, report.errors);
+          if (!report.legacy && unsigned && parsed && parsed.format === 'rbi-crate') {
+            report.legacy = true;   // rbi 2.1 and earlier made crates without a mimetype entry
+            headerErrors = [];
+          }
+          listed = report.legacy ? legacyToListed(parsed, report.errors, byName) : validate(parsed, report.errors);
           if (listed) {
             report.manifest = report.legacy ? {
               name: parsed.label || 'Unlabelled crate', kind: (parsed.packedBy || '').indexOf('EDX Quill') === 0 ? 'quill-doc' : 'project-archive',
@@ -256,6 +266,7 @@
       }
     }
 
+    report.errors = headerErrors.concat(report.errors);
     var placement = [];
     entries.forEach(function (e) {
       var n = e.name;
@@ -303,7 +314,7 @@
       report.files.sort(function (a, b) { return order(a) - order(b) || (a.path < b.path ? -1 : 1); });
     }
     report.errors = report.errors.concat(placement);
-    if (report.legacy) report.warnings.push(['Legacy rbi crate (format 2): made before format v1.0. It opens read-only; re-sealing in the desktop app upgrades it.']);
+    if (report.legacy) report.warnings.push(['Legacy rbi crate: made by rbi or EDX Quill before format v1.0. It opens read-only; re-sealing in the desktop app upgrades it.']);
     if (report.manifest && !report.legacy) kindNotes(report.manifest, listed, report.warnings);
     return report;
   }
