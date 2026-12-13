@@ -37,7 +37,7 @@ public final class VerificationReport {
         DUPLICATE_ENTRY("Entry name appears twice"),
         LIMIT_EXCEEDED("Safety limit exceeded"),
         READ_ERROR("Could not read the crate"),
-        LEGACY_FORMAT("Legacy rbi crate (format 2)"),
+        LEGACY_FORMAT("Legacy rbi crate"),
         KIND_NOTE("Kind-specific note");
 
         private final String title;

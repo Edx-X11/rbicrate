@@ -122,6 +122,17 @@ jobs:
           PY
           set +e; run verify /tmp/java-bad.rbicrate; code=$?; set -e
           [ $code -eq 1 ] || { echo "The Unity tool's code didn't catch the tampering"; exit 1; }
+          # crates from before v1.0: an unsigned one from rbi 2.1 (no mimetype, no sizes) opens in both
+          python3 - <<'PY'
+          import zipfile, hashlib, json
+          z = zipfile.ZipFile('/tmp/old.crate.zip', 'w', zipfile.ZIP_DEFLATED)
+          z.writestr('files/good.txt', b'hello')
+          z.writestr('rbi-crate.json', json.dumps({"format": "rbi-crate", "label": "old",
+                     "files": [{"path": "good.txt", "sha256": hashlib.sha256(b'hello').hexdigest()}]}))
+          z.close()
+          PY
+          run verify /tmp/old.crate.zip
+          java -jar $jar --verify /tmp/old.crate.zip
 
   linux:
     needs: jar

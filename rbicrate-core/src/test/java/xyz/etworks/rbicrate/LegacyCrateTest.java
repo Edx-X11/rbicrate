@@ -71,6 +71,57 @@ class LegacyCrateTest {
     }
 
     @Test
+    void unsignedCratesFromRbi21OpenToo() throws IOException {
+        // rbi 2.1 and earlier: no mimetype entry, and sizes left out of the manifest
+        Path old = tmp.resolve("old.crate.zip");
+        try (OutputStream os = Files.newOutputStream(old); ZipOutputStream zip = new ZipOutputStream(os)) {
+            zip.putNextEntry(new ZipEntry("files/good.txt"));
+            zip.write(TestCrates.utf8("hello"));
+            zip.closeEntry();
+            zip.putNextEntry(new ZipEntry("rbi-crate.json"));
+            zip.write(TestCrates.utf8("{\"format\":\"rbi-crate\",\"label\":\"old\",\"files\":[{\"path\":\"good.txt\",\"sha256\":\""
+                    + TestCrates.sha("hello") + "\"}]}"));
+            zip.closeEntry();
+        }
+        VerificationReport r = CrateReader.verify(old);
+        assertTrue(r.isVerified(), r.toText());
+        assertTrue(r.isLegacy());
+        assertEquals(5, r.manifest().entry("files/good.txt").size());
+    }
+
+    @Test
+    void unsafePathsInAnOldManifestAreFlaggedNotFatal() throws IOException {
+        Path bad = tmp.resolve("bad.crate.zip");
+        try (OutputStream os = Files.newOutputStream(bad); ZipOutputStream zip = new ZipOutputStream(os)) {
+            zip.putNextEntry(new ZipEntry("files/good.txt"));
+            zip.write(TestCrates.utf8("hello"));
+            zip.closeEntry();
+            zip.putNextEntry(new ZipEntry("files/../escape.txt"));
+            zip.write(TestCrates.utf8("hello"));
+            zip.closeEntry();
+            zip.putNextEntry(new ZipEntry("rbi-crate.json"));
+            zip.write(TestCrates.utf8("{\"format\":\"rbi-crate\",\"label\":\"dodgy\",\"files\":["
+                    + "{\"path\":\"good.txt\",\"sha256\":\"" + TestCrates.sha("hello") + "\"},"
+                    + "{\"path\":\"../escape.txt\",\"sha256\":\"" + TestCrates.sha("hello") + "\"}]}"));
+            zip.closeEntry();
+        }
+        VerificationReport r = CrateReader.verify(bad);
+        assertFalse(r.isVerified());
+        assertTrue(r.isLegacy());
+        assertTrue(r.has(VerificationReport.Code.UNSAFE_PATH), r.toText());
+        assertEquals(VerificationReport.Status.OK, r.result("files/good.txt").status());
+    }
+
+    @Test
+    void aPlainZipWithoutAManifestIsNotLegacy() throws IOException {
+        Path zip = TestCrates.rawCrate(tmp.resolve("plain.zip"), false, java.util.Map.of("a.txt", TestCrates.utf8("a")));
+        VerificationReport r = CrateReader.verify(zip);
+        assertFalse(r.isVerified());
+        assertFalse(r.isLegacy());
+        assertTrue(r.has(VerificationReport.Code.HEADER_NOT_FIRST), r.toText());
+    }
+
+    @Test
     void tamperedLegacyCrateFails() throws IOException {
         assertFalse(CrateReader.verify(legacyCrate("HELLO")).isVerified());
     }

@@ -65,4 +65,4 @@ Writing always goes to `name.rbicrate.tmp`, which is flushed, verified, and then
 
 ## Crates from before v1.0
 
-`rbi crate` and EDX Quill wrote crates with the media type `application/vnd.rbi.crate` and a manifest with `"format": "rbi-crate"`. RBI Crate opens and verifies these read-only (EDX Quill's as `quill-doc`, the rest as `project-archive`) and says they're legacy crates. Re-sealing one writes a v1.0 crate.
+`rbi crate` and EDX Quill wrote crates with the media type `application/vnd.rbi.crate` and a manifest with `"format": "rbi-crate"` (rbi 2.1 and earlier left out the `mimetype` entry too, often naming them `.crate.zip`). RBI Crate opens and verifies these read-only (EDX Quill's as `quill-doc`, the rest as `project-archive`) and says they're legacy crates. Re-sealing one writes a v1.0 crate.
