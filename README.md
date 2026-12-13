@@ -140,7 +140,7 @@ Every push and pull request runs the tests and builds every download (see [`.git
 - `rbicrate-core/`: the library (`xyz.etworks.rbicrate`)
 - `rbicrate-app/`: the desktop app and command line (`xyz.etworks.rbicrate.app`)
 - `packaging/`: the Unity tool, the Linux MIME type and desktop entries, Windows file association, macOS `Info.plist` types, Flatpak and snap
-- `index.html`, `static/`: the website, served by GitHub Pages from the root of `main`
+- `index.html`, `static/`: the website, deployed to GitHub Pages by `.github/workflows/pages.yml`
 - `wiki/`: the wiki, published by a workflow
 
 ---
