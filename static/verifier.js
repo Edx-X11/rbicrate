@@ -377,18 +377,28 @@
     return;
   }
 
+  // the result sits below the drop zone, often out of sight: bring it into view
+  function reveal(node) {
+    var r = node.getBoundingClientRect();
+    if (r.top < 70 || r.top > window.innerHeight - 120) {
+      node.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+    }
+  }
+
   async function run(file) {
     out.hidden = false;
     out.textContent = '';
     var status = el('p', 'note', 'Checking ' + file.name + '…');
     out.appendChild(status);
     bar.hidden = false;
+    reveal(bar);
     try {
       var r = await verify(file, function (done, total, path) {
         bar.firstElementChild.style.width = (total ? Math.round(done / total * 100) : 100) + '%';
         if (path) status.textContent = 'Hashing ' + (done + 1) + ' of ' + total + ': ' + path.replace(/^files\//, '');
       });
       render(out, r);
+      reveal(out);
     } catch (err) {
       out.textContent = '';
       var b = el('div', 'banner bad');
@@ -396,6 +406,7 @@
       b.appendChild(el('b', null, 'NOT A CRATE'));
       b.appendChild(el('span', null, err.message));
       out.appendChild(b);
+      reveal(out);
     } finally {
       bar.hidden = true;
       bar.firstElementChild.style.width = '0';
@@ -411,15 +422,23 @@
   document.querySelectorAll('[data-sample]').forEach(function (b) {
     b.addEventListener('click', async function (e) {
       e.stopPropagation();
+      if (b.disabled) return;
       var url = b.getAttribute('data-sample');
+      var label = b.textContent;
+      b.disabled = true;
+      b.textContent = 'Loading…';
       try {
-        var res = await fetch(url);
+        var res = await fetch(url, { cache: 'no-cache' });
         if (!res.ok) throw new Error(res.status + ' ' + res.statusText);
         var blob = await res.blob();
-        run(new File([blob], url.split('/').pop()));
+        await run(new File([blob], url.split('/').pop()));
       } catch (err) {
         out.hidden = false;
         out.textContent = 'Couldn’t load the sample: ' + err.message;
+        reveal(out);
+      } finally {
+        b.disabled = false;
+        b.textContent = label;
       }
     });
   });
