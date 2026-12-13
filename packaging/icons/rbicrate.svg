@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- RBI Crate (RB Industries): a slatted crate in E_DX Rose, sealed with a check. Same drawing as RoseIcons.appIcon. -->
+  <title>RBI Crate</title>
+  <rect x="8" y="8" width="240" height="240" rx="28" fill="#160c12"/>
+  <rect x="10" y="10" width="236" height="236" rx="26" fill="none" stroke="#4a2735" stroke-width="4"/>
+  <rect x="52" y="64" width="152" height="136" rx="7" fill="#24131b" stroke="#e7a3ad" stroke-width="12" stroke-linejoin="round"/>
+  <g stroke="#c46b78" stroke-width="8" stroke-linecap="round">
+    <line x1="58" y1="109" x2="198" y2="109"/>
+    <line x1="58" y1="155" x2="198" y2="155"/>
+    <line x1="66" y1="190" x2="190" y2="74"/>
+  </g>
+  <circle cx="192" cy="192" r="42" fill="#160c12"/>
+  <circle cx="192" cy="192" r="34" fill="#8fd6a5"/>
+  <path d="M176 192 L188 204 L209 180" fill="none" stroke="#160c12" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

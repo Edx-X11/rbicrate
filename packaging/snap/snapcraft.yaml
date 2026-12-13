@@ -1,0 +1,44 @@
+# RBI Crate as a snap. The build makes a folder with this file and gui/ in snap/, the Linux .tar.gz next to
+# snap/ as rbicrate.tar.gz and the icon as snap/gui/rbicrate.png, and sets the version (see package.yml).
+name: rbicrate
+title: RBI Crate
+version: '0.0.0'
+summary: Open, verify and pack self-verifying .rbicrate archives
+description: |
+  An RBI crate is a ZIP archive whose manifest records the size and SHA-256 of every file inside it. RBI Crate
+  checks every one of them the moment a crate opens, and says plainly whether it is VERIFIED or TAMPERED.
+
+  Browse and preview the files, extract them (tampered crates only if you say so), pack new crates from files
+  and folders, re-seal a crate with fresh hashes, and compare two crates or a crate with a folder.
+
+  The command line works too: rbicrate --verify, --pack, --diff and --extract.
+license: MIT
+website: https://edx-x11.github.io/rbicrate/
+source-code: https://github.com/Edx-X11/rbicrate
+issues: https://github.com/Edx-X11/rbicrate/issues
+contact: https://github.com/Edx-X11/rbicrate/issues
+icon: snap/gui/rbicrate.png
+base: core24
+grade: stable
+confinement: strict
+platforms:
+  amd64:
+
+apps:
+  rbicrate:
+    command: opt/rbicrate/bin/rbicrate
+    extensions: [gnome]
+    plugs:
+      - home
+      - removable-media
+
+parts:
+  rbicrate:
+    plugin: dump
+    # holds pkg/opt/rbicrate/...; snapcraft drops the single top folder, leaving opt/rbicrate
+    source: rbicrate.tar.gz
+    stage-packages:
+      - libasound2t64
+      - libxtst6
+      - libxi6
+      - libxrender1

@@ -1,0 +1,20 @@
+#!/bin/sh
+# RBI Crate .deb: after installing. Registers the .rbicrate type (name and magic bytes), its icon and the menu
+# entry. On systems with no desktop (servers, containers, WSL) there's nothing to register with, which mustn't
+# stop the install: the command line works either way.
+set -e
+case "$1" in
+    configure)
+        xdg-mime install --novendor /opt/rbicrate/lib/x-rbicrate.xml 2>/dev/null || true
+        xdg-icon-resource install --novendor --context mimetypes --size 256 /opt/rbicrate/lib/rbicrate.png application-x-rbicrate 2>/dev/null || true
+        xdg-desktop-menu install /opt/rbicrate/lib/rbicrate-rbicrate.desktop 2>/dev/null || true
+        xdg-mime default rbicrate-rbicrate.desktop application/x-rbicrate 2>/dev/null || true
+        ;;
+    abort-upgrade|abort-remove|abort-deconfigure)
+        ;;
+    *)
+        echo "postinst called with unknown argument \`$1'" >&2
+        exit 1
+        ;;
+esac
+exit 0

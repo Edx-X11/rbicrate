@@ -28,8 +28,18 @@ example.rbicrate (ZIP archive)
 To allow operating systems and tools (`file`, `shared-mime-info`, Dolphin, Finder) to identify `.rbicrate` archives via magic bytes without parsing the ZIP central directory:
 1. `mimetype` **MUST** be the very first entry in the ZIP file.
 2. It **MUST** use compression method `0` (`STORED` / uncompressed).
-3. Its Local File Header **MUST NOT** contain any extra field bytes (`extra field length = 0`), placing the ASCII string `application/x-rbicrate` at exact byte offset `30`.
+3. Its Local File Header **MUST NOT** contain any extra field bytes (`extra field length = 0`), and its sizes and CRC-32 **MUST** be in the header itself (no data descriptor).
 4. Its content **MUST** be the exact 22-byte ASCII string `application/x-rbicrate` with no trailing newline or whitespace.
+
+Together these fix the first 60 bytes of every crate, the same way EPUB and OpenDocument files are identified:
+
+| Offset | Length | Content |
+| :--- | :--- | :--- |
+| `0` | 30 | ZIP local file header (`PK\x03\x04`, method `0`, name length `8`, extra length `0`) |
+| `30` | 8 | the file name `mimetype` |
+| `38` | 22 | the content `application/x-rbicrate` |
+
+The magic-byte signature is therefore the 30-byte ASCII string `mimetypeapplication/x-rbicrate` at offset `30` (the media type itself starts at offset `38`).
 
 ### 2.2 The `rbi-crate.json` Manifest
 * `rbi-crate.json` **MUST** reside at the root of the ZIP archive.
@@ -125,3 +135,12 @@ When opening or extracting a `.rbicrate`, compliant readers **MUST** perform a f
 
 ## 6. Atomic Write Requirement
 Writers creating or re-sealing a `.rbicrate` **MUST** write to a temporary file (`<name>.rbicrate.tmp`), flush and close the archive stream, verify the newly written crate, and atomically move/rename it over the target destination path so interrupted writes never corrupt an existing archive.
+
+---
+
+## 7. Compatibility with earlier rbi crates
+Before this specification, `rbi crate` (rbi 2.2 and later) and EDX Quill wrote crates with the media type
+`application/vnd.rbi.crate` and a manifest of the form `{"format": "rbi-crate", "formatVersion": 2, "label", "packedBy",
+"packedAt", "files": [{"path", "sha256", "bytes", …}]}`, where `path` is relative to `files/`. Readers **MAY** open such
+crates read-only, applying the same hash, completeness and path checks, and **SHOULD** say that the crate uses the earlier
+format. Writers **MUST NOT** produce it: re-sealing an earlier crate writes a v1.0 crate.
