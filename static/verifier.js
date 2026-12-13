@@ -75,9 +75,60 @@
     return { bytes: out, cut: cut };
   }
 
+  function hex(bytes) {
+    return Array.from(bytes).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+  }
+
+  // Web Crypto only exists on https:// pages; on http:// (or an old browser) a plain SHA-256 does the same job
   async function sha256(bytes) {
-    var d = await crypto.subtle.digest('SHA-256', bytes);
-    return Array.from(new Uint8Array(d)).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+    if (window.crypto && crypto.subtle) return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
+    return hex(sha256js(bytes));
+  }
+
+  var K = new Uint32Array([
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2]);
+
+  function sha256js(data) {
+    var h = new Uint32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
+    var len = data.length, total = ((len + 9 + 63) >> 6) << 6;
+    var tail = new Uint8Array(total - (len & ~63));
+    tail.set(data.subarray(len & ~63));
+    tail[len & 63] = 0x80;
+    var bits = len * 8, tv = new DataView(tail.buffer);
+    tv.setUint32(tail.length - 8, Math.floor(bits / 4294967296));
+    tv.setUint32(tail.length - 4, bits >>> 0);
+    var w = new Uint32Array(64);
+    function block(view, off) {
+      for (var i = 0; i < 16; i++) w[i] = view.getUint32(off + i * 4);
+      for (i = 16; i < 64; i++) {
+        var a = w[i - 15], b = w[i - 2];
+        var s0 = ((a >>> 7) | (a << 25)) ^ ((a >>> 18) | (a << 14)) ^ (a >>> 3);
+        var s1 = ((b >>> 17) | (b << 15)) ^ ((b >>> 19) | (b << 13)) ^ (b >>> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
+      }
+      var A = h[0], B = h[1], C = h[2], D = h[3], E = h[4], F = h[5], G = h[6], H = h[7];
+      for (i = 0; i < 64; i++) {
+        var S1 = ((E >>> 6) | (E << 26)) ^ ((E >>> 11) | (E << 21)) ^ ((E >>> 25) | (E << 7));
+        var t1 = (H + S1 + ((E & F) ^ (~E & G)) + K[i] + w[i]) | 0;
+        var S0 = ((A >>> 2) | (A << 30)) ^ ((A >>> 13) | (A << 19)) ^ ((A >>> 22) | (A << 10));
+        var t2 = (S0 + ((A & B) ^ (A & C) ^ (B & C))) | 0;
+        H = G; G = F; F = E; E = (D + t1) | 0; D = C; C = B; B = A; A = (t1 + t2) | 0;
+      }
+      h[0] += A; h[1] += B; h[2] += C; h[3] += D; h[4] += E; h[5] += F; h[6] += G; h[7] += H;
+    }
+    var dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    for (var off = 0; off + 64 <= len; off += 64) block(dv, off);
+    for (off = 0; off < tail.length; off += 64) block(tv, off);
+    var out = new Uint8Array(32), ov = new DataView(out.buffer);
+    for (var i2 = 0; i2 < 8; i2++) ov.setUint32(i2 * 4, h[i2]);
+    return out;
   }
 
   // ------------------------------------------------------------------------------------------- rules
@@ -371,24 +422,37 @@
   var bar = document.getElementById('progress');
   if (!drop || !input || !out) return;
 
-  if (!('DecompressionStream' in window) || !(window.crypto && crypto.subtle)) {
+  // only unzipping needs the browser's help now; SHA-256 works everywhere (see sha256 above)
+  var unsupported = !('DecompressionStream' in window);
+  function explainUnsupported() {
     out.hidden = false;
-    out.textContent = 'This browser can’t verify crates here (it needs DecompressionStream and Web Crypto, in current Chrome, Edge, Firefox and Safari). The desktop app and `rbicrate --verify` work everywhere.';
-    return;
+    out.textContent = 'This browser can’t unzip crates here (it needs DecompressionStream, in current Chrome, Edge, Firefox and Safari). The desktop app and rbicrate --verify work everywhere.';
+    reveal(out);
+  }
+
+  // the result sits below the drop zone, often out of sight: bring it into view
+  function reveal(node) {
+    var r = node.getBoundingClientRect();
+    if (r.top < 70 || r.top > window.innerHeight - 120) {
+      node.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+    }
   }
 
   async function run(file) {
+    if (unsupported) { explainUnsupported(); return; }
     out.hidden = false;
     out.textContent = '';
     var status = el('p', 'note', 'Checking ' + file.name + '…');
     out.appendChild(status);
     bar.hidden = false;
+    reveal(bar);
     try {
       var r = await verify(file, function (done, total, path) {
         bar.firstElementChild.style.width = (total ? Math.round(done / total * 100) : 100) + '%';
         if (path) status.textContent = 'Hashing ' + (done + 1) + ' of ' + total + ': ' + path.replace(/^files\//, '');
       });
       render(out, r);
+      reveal(out);
     } catch (err) {
       out.textContent = '';
       var b = el('div', 'banner bad');
@@ -396,6 +460,7 @@
       b.appendChild(el('b', null, 'NOT A CRATE'));
       b.appendChild(el('span', null, err.message));
       out.appendChild(b);
+      reveal(out);
     } finally {
       bar.hidden = true;
       bar.firstElementChild.style.width = '0';
@@ -411,15 +476,23 @@
   document.querySelectorAll('[data-sample]').forEach(function (b) {
     b.addEventListener('click', async function (e) {
       e.stopPropagation();
+      if (b.disabled) return;
       var url = b.getAttribute('data-sample');
+      var label = b.textContent;
+      b.disabled = true;
+      b.textContent = 'Loading…';
       try {
-        var res = await fetch(url);
+        var res = await fetch(url, { cache: 'no-cache' });
         if (!res.ok) throw new Error(res.status + ' ' + res.statusText);
         var blob = await res.blob();
-        run(new File([blob], url.split('/').pop()));
+        await run(new File([blob], url.split('/').pop()));
       } catch (err) {
         out.hidden = false;
         out.textContent = 'Couldn’t load the sample: ' + err.message;
+        reveal(out);
+      } finally {
+        b.disabled = false;
+        b.textContent = label;
       }
     });
   });
