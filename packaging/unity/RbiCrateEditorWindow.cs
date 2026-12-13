@@ -45,6 +45,7 @@ namespace RBI
         CrateFile.Report report;
         readonly Dictionary<string, bool> picked = new Dictionary<string, bool>();
         bool overrideTamper;
+        bool replaceExisting;
         string unpackMessage = "";
 
         // pack
@@ -221,6 +222,7 @@ namespace RBI
                     }
                 }
             }
+            replaceExisting = GUILayout.Toggle(replaceExisting, " Replace files that already exist (off: keep yours and skip those)");
             if (!report.Verified)
             {
                 GUILayout.Space(6);
@@ -340,9 +342,10 @@ namespace RBI
             var chosen = picked.Where(kv => kv.Value).Select(kv => kv.Key).ToList();
             try
             {
-                var result = CrateFile.Extract(cratePath, report, chosen, full, overrideTamper);
+                var result = CrateFile.Extract(cratePath, report, chosen, full, overrideTamper, replaceExisting);
                 AssetDatabase.Refresh();
                 unpackMessage = "Extracted " + result.Written + " file(s) into " + targetFolder + "."
+                                + (result.Kept.Count > 0 ? " Kept " + result.Kept.Count + " that already existed (tick Replace to overwrite them)." : "")
                                 + (result.Refused.Count > 0 ? " Refused " + result.Refused.Count + ": " + string.Join(", ", result.Refused.Take(4)) : "");
             }
             catch (Exception e)
@@ -544,6 +547,7 @@ namespace RBI
         {
             public int Written;
             public readonly List<string> Refused = new List<string>();
+            public readonly List<string> Kept = new List<string>();
         }
 
         // ------------------------------------------------------------------------------------------- verify
@@ -718,6 +722,7 @@ namespace RBI
                     if (PathProblem(cp) != null) { if (!byName.ContainsKey(cp)) r.Errors.Add("Unsafe path in manifest: " + p); continue; }
                     ZipArchiveEntry ze;
                     long size = f.ContainsKey("bytes") && f["bytes"] is long ? (long)f["bytes"] : (byName.TryGetValue(cp, out ze) ? ze.Length : 0);
+                    if (listed.ContainsKey(cp)) { r.Errors.Add("rbi-crate.json: path listed twice: " + p); continue; }
                     listed[cp] = new KeyValuePair<long, string>(size, sha.ToLowerInvariant());
                 }
             }
@@ -752,12 +757,23 @@ namespace RBI
 
         public static ExtractResult Extract(string cratePath, Report report, List<string> paths, string targetFull, bool allowTampered)
         {
+            return Extract(cratePath, report, paths, targetFull, allowTampered, false);
+        }
+
+        /// <param name="overwrite">replace files that already exist; when false they are kept and listed in Kept</param>
+        public static ExtractResult Extract(string cratePath, Report report, List<string> paths, string targetFull, bool allowTampered, bool overwrite)
+        {
             if (report == null || report.Manifest == null) throw new InvalidOperationException("the crate has no valid manifest");
             if (!report.Verified && !allowTampered) throw new InvalidOperationException("the crate failed verification");
             var result = new ExtractResult();
             Directory.CreateDirectory(targetFull);
             var root = Path.GetFullPath(targetFull).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            var status = report.Files.ToDictionary(f => f.Path, f => f);
+            var status = new Dictionary<string, FileResult>(StringComparer.Ordinal);
+            foreach (var f in report.Files) if (!status.ContainsKey(f.Path)) status[f.Path] = f;
+            bool windows = Environment.OSVersion.Platform == PlatformID.Win32NT;
+            // Windows and macOS disks ignore case: README.txt and Readme.txt are one file there
+            var writtenHere = new HashSet<string>(windows || Application.platform == RuntimePlatform.OSXEditor
+                ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
             using (var fs = File.OpenRead(cratePath))
             using (var zip = new ZipArchive(fs, ZipArchiveMode.Read, false, new UTF8Encoding(false)))
             {
@@ -767,15 +783,21 @@ namespace RBI
                     if (!status.TryGetValue(p, out fr) || !fr.Listed) { result.Refused.Add(p + " (not listed)"); continue; }
                     if (PathProblem(p) != null) { result.Refused.Add(p + " (unsafe path)"); continue; }
                     if (fr.Status != "OK" && !allowTampered) { result.Refused.Add(p + " (" + fr.Status + ")"); continue; }
+                    string winWhy = windows ? WindowsProblem(p) : null;
+                    if (winWhy != null) { result.Refused.Add(p + " (" + winWhy + ")"); continue; }
                     var rel = p.Substring("files/".Length).Replace('/', Path.DirectorySeparatorChar);
-                    var outPath = Path.GetFullPath(Path.Combine(root, rel));
+                    string outPath;
+                    try { outPath = Path.GetFullPath(Path.Combine(root, rel)); }
+                    catch (Exception) { result.Refused.Add(p + " (not a valid file name on this system)"); continue; }
                     if (!outPath.StartsWith(root, StringComparison.Ordinal)) { result.Refused.Add(p + " (would land outside the folder)"); continue; }
+                    if (writtenHere.Contains(outPath)) { result.Refused.Add(p + " (another file in this crate has the same name here, differing only in case)"); continue; }
+                    if (File.Exists(outPath) && !overwrite) { result.Kept.Add(p); continue; }
                     var entry = zip.GetEntry(p);
                     if (entry == null) { result.Refused.Add(p + " (missing)"); continue; }
-                    Directory.CreateDirectory(Path.GetDirectoryName(outPath));
                     var tmp = outPath + ".rbipart";
                     try
                     {
+                        Directory.CreateDirectory(Path.GetDirectoryName(outPath));
                         string sha;
                         long size = 0;
                         long cap = allowTampered ? MaxTotalBytes : fr.Size;
@@ -798,7 +820,16 @@ namespace RBI
                         if (!allowTampered && (size != fr.Size || sha != fr.Sha256)) { result.Refused.Add(p + " (changed since it was verified)"); continue; }
                         if (File.Exists(outPath)) File.Delete(outPath);
                         File.Move(tmp, outPath);
+                        writtenHere.Add(outPath);
                         result.Written++;
+                    }
+                    catch (IOException e)
+                    {
+                        result.Refused.Add(p + " (" + e.Message + ")");
+                    }
+                    catch (UnauthorizedAccessException e)
+                    {
+                        result.Refused.Add(p + " (" + e.Message + ")");
                     }
                     finally
                     {
@@ -1039,6 +1070,24 @@ namespace RBI
                 if (seg.Length >= 2 && seg[1] == ':') return "drive letter";
             }
             if (p.Any(c => c < 0x20)) return "control character";
+            return null;
+        }
+
+        static readonly string[] WindowsDevices = { "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6",
+            "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9" };
+
+        /// <summary>Why a crate path can't be a file on Windows (fine in a crate, legal on Linux and macOS), or null.</summary>
+        public static string WindowsProblem(string p)
+        {
+            var rel = p.StartsWith("files/", StringComparison.Ordinal) ? p.Substring(6) : p;
+            foreach (var seg in rel.Split('/'))
+            {
+                foreach (var c in seg) if ("<>:\"|?*".IndexOf(c) >= 0) return "the name has a character Windows doesn't allow (" + c + ")";
+                if (seg.EndsWith(".") || seg.EndsWith(" ")) return "Windows doesn't allow a name that ends with a dot or a space";
+                int dot = seg.IndexOf('.');
+                var stem = (dot < 0 ? seg : seg.Substring(0, dot)).Trim().ToLowerInvariant();
+                if (Array.IndexOf(WindowsDevices, stem) >= 0) return "\"" + seg + "\" is a reserved device name on Windows";
+            }
             return null;
         }
 
