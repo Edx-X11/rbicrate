@@ -127,7 +127,7 @@ Packages: `xyz.etworks.rbicrate` (`CrateManifest`, `CrateEntry`, `CrateKind`, `C
 Java 21 and nothing else: the Gradle wrapper fetches Gradle, and JUnit 5 is the only test dependency.
 
 ```bash
-./gradlew test                                  # 76 tests: header bytes, round trips, tampering, zip-slip, atomic writes…
+./gradlew test                                  # 77 tests: header bytes, round trips, tampering, zip-slip, atomic writes…
 ./gradlew :rbicrate-core:jar :rbicrate-app:jar  # build/libs/rbicrate-core-<v>.jar and rbicrate-app-<v>.jar
 java -jar rbicrate-app/build/libs/rbicrate-app-0.0.0-dev.jar
 ```

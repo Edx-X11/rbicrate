@@ -181,9 +181,15 @@ public final class CrateReader implements Closeable {
      *
      * @param allowTampered extract even though verification failed (files whose hash doesn't match are written too)
      * @param overwrite     replace files that already exist in the target folder
+     * @param verifiedOnly  when verification failed, still extract the files that passed (each re-checked as it is
+     *                      written) instead of refusing the whole crate; the rest are listed as refused
      */
-    public record ExtractOptions(boolean allowTampered, boolean overwrite) {
-        public static final ExtractOptions SAFE = new ExtractOptions(false, false);
+    public record ExtractOptions(boolean allowTampered, boolean overwrite, boolean verifiedOnly) {
+        public static final ExtractOptions SAFE = new ExtractOptions(false, false, false);
+
+        public ExtractOptions(boolean allowTampered, boolean overwrite) {
+            this(allowTampered, overwrite, false);
+        }
     }
 
     /** What extraction did. {@code refused} maps a crate path to the reason it wasn't written. */
@@ -208,7 +214,7 @@ public final class CrateReader implements Closeable {
     public ExtractResult extract(Path target, Collection<String> selection, ExtractOptions options) throws IOException {
         CrateManifest m = manifest();
         if (m == null) throw new TamperedCrateException("The crate has no valid manifest, so nothing can be extracted safely.");
-        if (!report.isVerified() && !options.allowTampered()) {
+        if (!report.isVerified() && !options.allowTampered() && !options.verifiedOnly()) {
             throw new TamperedCrateException("The crate failed verification (" + report.errors().size()
                     + " problem(s)); extraction stopped. Extract anyway only if you trust where it came from.");
         }
