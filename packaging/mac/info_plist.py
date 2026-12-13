@@ -34,7 +34,7 @@ info["UTExportedTypeDeclarations"] = [{
     "UTTypeReferenceURL": "https://rbicrate.etworks.xyz/",
     "UTTypeTagSpecification": {
         "public.filename-extension": ["rbicrate"],
-        "public.mime-type": ["application/x-rbicrate"],
+        "public.mime-type": ["application/x-rbicrate", "application/vnd.rbi.crate"],
     },
 }]
 info.pop("UTImportedTypeDeclarations", None)
