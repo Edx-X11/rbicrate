@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org",
+  "$id": "https://etworks.xyz",
+  "title": "RBI Crate Manifest",
+  "description": "Manifest schema for .rbicrate v1.0 self-verifying archives",
+  "type": "object",
+  "required": ["specVersion", "kind", "id", "name", "created", "entries"],
+  "properties": {
+    "specVersion": { "type": "string", "const": "1.0" },
+    "kind": {
+      "type": "string",
+      "enum": ["generic", "quill-doc", "project-archive", "mc-backup", "rice-pack", "vrc-bundle"],
+      "default": "generic"
+    },
+    "id": { "type": "string", "format": "uuid" },
+    "name": { "type": "string", "minLength": 1 },
+    "description": { "type": "string" },
+    "created": { "type": "string", "format": "date-time" },
+    "modified": { "type": "string", "format": "date-time" },
+    "createdBy": {
+      "type": "object",
+      "properties": {
+        "tool": { "type": "string" },
+        "version": { "type": "string" },
+        "author": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "tags": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+    "meta": { "type": "object", "additionalProperties": true },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "size", "sha256"],
+        "properties": {
+          "path": { "type": "string", "pattern": "^files/.+" },
+          "size": { "type": "integer", "minimum": 0 },
+          "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+          "mtime": { "type": "string", "format": "date-time" },
+          "mediaType": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}
